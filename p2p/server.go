@@ -25,6 +25,7 @@ import (
 	"fmt"
 	"net"
 	"net/netip"
+	"os"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -729,6 +730,12 @@ func (srv *Server) run() {
 		trusted[n.ID()] = true
 	}
 
+	// [DL-ATTACK-EXP] When enabled (victim only), emit a dedicated Info line on
+	// every p2p peer add/remove so the analyzer can reconstruct sub-second peer
+	// count changes without raising the whole file log to debug. These events are
+	// infrequent (per connection, not per block/tx), so the log stays small.
+	peerEventLog := os.Getenv("CORE_GETH_P2P_PEER_EVENTS") == "1"
+
 running:
 	for {
 		select {
@@ -778,6 +785,13 @@ running:
 				p := srv.launchPeer(c)
 				peers[c.node.ID()] = p
 				srv.log.Debug("Adding p2p peer", "peercount", len(peers), "id", p.ID(), "conn", c.flags, "addr", p.RemoteAddr(), "name", p.Name())
+				if peerEventLog {
+					dir := "outbound"
+					if p.Inbound() {
+						dir = "inbound"
+					}
+					srv.log.Info("[DL-ATTACK-EXP] p2p_peer_added", "peer", p.ID(), "dir", dir, "peercount", len(peers))
+				}
 				srv.dialsched.peerAdded(c)
 				if p.Inbound() {
 					inboundCount++
@@ -796,6 +810,13 @@ running:
 			d := common.PrettyDuration(mclock.Now() - pd.created)
 			delete(peers, pd.ID())
 			srv.log.Debug("Removing p2p peer", "peercount", len(peers), "id", pd.ID(), "duration", d, "req", pd.requested, "err", pd.err)
+			if peerEventLog {
+				dir := "outbound"
+				if pd.Inbound() {
+					dir = "inbound"
+				}
+				srv.log.Info("[DL-ATTACK-EXP] p2p_peer_removed", "peer", pd.ID(), "dir", dir, "peercount", len(peers), "err", pd.err)
+			}
 			srv.dialsched.peerRemoved(pd.rw)
 			if pd.Inbound() {
 				inboundCount--
